@@ -86,12 +86,20 @@
   .quick a { display:inline-block; padding:6px 12px; font-size:13px; text-decoration:none;
              background:var(--paper); border:1px solid var(--rule); border-radius:3px; color:var(--ink); }
   .quick a:hover { background:var(--field); }
+  .quick a.ql-page { border-color:#b9c6d4; }
+  .quick a.ql-page.on { background:var(--ink); border-color:var(--ink); color:#fff; }
 
   .fetchbar { display:flex; gap:8px; margin-bottom:12px; }
   .fetchbar input { flex:1; min-width:0; }
   .fetchmsg { font-size:12.5px; margin-top:10px; }
   .fetchmsg.bad { color:var(--missing); }
 
+  .paste .btns button.hidebtn { background:#f4f0f4; border-color:#d8ccd8; color:#6b4a6b; }
+  .paste .btns button.hidebtn:hover { background:#eae0ea; }
+  .ignorebar { background:#f7f4f0; border:1px solid #e2d8c8; border-radius:3px;
+               padding:12px 14px; margin:16px 0 0; font-size:13px; color:#5a4a33; }
+  .ignorebar b { color:#3d3220; }
+  .ignorebar .acts { margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; }
   .empty { padding:36px 0; color:var(--ink-soft); }
   .hidden { display:none; }
 </style>
@@ -148,6 +156,16 @@
     <button id="tabOrphans"  aria-pressed="false">Not on your page</button>
     <button id="tabManual"   aria-pressed="false">Not checked</button>
     <button id="tabAll"      aria-pressed="false">Everything</button>
+    <button id="tabHidden"   aria-pressed="false">Hidden</button>
+  </div>
+
+  <div class="ignorebar hidden" id="ignoreBar">
+    <span id="ignoreText"></span>
+    <div class="acts">
+      <button id="igSave">Download audit-ignore.json</button>
+      <button id="igCopy">Copy JSON</button>
+      <button id="igClearLocal">Clear this browser's hides</button>
+    </div>
   </div>
 
   <!-- problems -->
@@ -185,6 +203,16 @@
     <div class="empty hidden" id="noManual">Everything was checked.</div>
   </div>
 
+  <!-- hidden -->
+  <div id="viewHidden" class="hidden">
+    <div class="controls"><span class="cat">Everything you have dismissed. Unhide puts a row back in its tab.</span></div>
+    <table><thead><tr>
+      <th style="width:34%">File or link</th><th style="width:44%">Where</th>
+      <th style="width:12%">Source</th><th style="width:10%"></th>
+    </tr></thead><tbody id="hiddenRows"></tbody></table>
+    <div class="empty hidden" id="noHidden">Nothing hidden yet.</div>
+  </div>
+
   <!-- everything -->
   <div id="viewAll" class="hidden">
     <table><thead><tr>
@@ -218,6 +246,71 @@ var PAGES=[
     ] }
 ];
 var currentPage=PAGES[0];
+
+/* ---------- ignore store ----------
+   Three layers:
+     IG_BASE   from audit-ignore.json in the repo  (shared, every machine)
+     IG_LOCAL  from this browser's localStorage    (private, instant)
+     IG_UNDO   local overrides that re-show a base entry
+   A row is hidden when (base or local) and not undo.                        */
+var IG_BASE={}, IG_LOCAL={}, IG_UNDO={}, IG_LABEL={};
+var LS_KEY="linkAuditIgnore.v1";
+
+function igLoadLocal(){
+  try{
+    var raw=localStorage.getItem(LS_KEY);
+    if(!raw) return;
+    var o=JSON.parse(raw);
+    IG_LOCAL=o.hide||{}; IG_UNDO=o.undo||{};
+    IG_LABEL=o.labels||{};
+  }catch(e){ /* private mode, quota, corrupt value */ }
+}
+function igSaveLocal(){
+  try{
+    localStorage.setItem(LS_KEY,JSON.stringify(
+      {hide:IG_LOCAL,undo:IG_UNDO,labels:IG_LABEL}));
+  }catch(e){ /* nothing we can do; the session still works */ }
+}
+function igHidden(k){
+  if(IG_UNDO[k]) return false;
+  return !!(IG_LOCAL[k]||IG_BASE[k]);
+}
+function igAdd(k,label,where){
+  IG_LOCAL[k]=1; delete IG_UNDO[k];
+  IG_LABEL[k]={n:label||"",w:where||""};
+  igSaveLocal(); audit();
+}
+function igRemove(k){
+  if(IG_LOCAL[k]) delete IG_LOCAL[k];
+  if(IG_BASE[k]) IG_UNDO[k]=1;          // base lives in the repo, so override locally
+  igSaveLocal(); audit();
+}
+function igEffective(){
+  var out={},k;
+  for(k in IG_BASE) if(!IG_UNDO[k]) out[k]=1;
+  for(k in IG_LOCAL) if(!IG_UNDO[k]) out[k]=1;
+  return out;
+}
+function igCount(o){ var n=0,k; for(k in o) n++; return n; }
+
+function igLoadRepo(){
+  var url=new URL("audit-ignore.json",
+            location.protocol.indexOf("http")===0?location.href
+                                                 :"https://sh-rx.github.io/").href;
+  fetch(url+"?cb="+Date.now(),{cache:"no-store"})
+    .then(function(r){ return r.ok?r.json():null; })
+    .then(function(o){
+      if(!o) return;
+      var list=o.ignore||[];
+      list.forEach(function(k){ IG_BASE[k]=1; });
+      if(o.labels) for(var k in o.labels) if(!IG_LABEL[k]) IG_LABEL[k]=o.labels[k];
+      audit();
+    })
+    .catch(function(){ /* no file yet, or not reachable from a local copy */ });
+}
+
+igLoadLocal();
+igLoadRepo();
 
 /* ---------- normalising ---------- */
 function dec(s){ try{ return decodeURIComponent(s); }catch(e){ return s; } }
@@ -346,7 +439,8 @@ function audit(){
 
   var rows=pageLinks.map(function(l){
     var r={category:l.category,text:l.text,file:l.file,folder:l.folder,href:l.href,
-           verdict:"",cls:"",note:"",suggest:"",fix:"",fixUrl:"",bucket:"manual"};
+           verdict:"",cls:"",note:"",suggest:"",fix:"",fixUrl:"",bucket:"manual",
+           key:"P|"+currentPage.id+"|"+norm(l.full||l.href)};
 
     if(l.kind==="external"){
       r.verdict="not checked"; r.cls="v-manual"; r.note="Outside SharePoint"; return r; }
@@ -397,7 +491,7 @@ function audit(){
     library.files.forEach(function(f){
       if(linkedKeys[norm(f.full)]) return;
       var ou=buildHref(f.folder,f.name);
-      orph.push({name:f.name,folder:f.folder,url:ou,
+      orph.push({name:f.name,folder:f.folder,url:ou,key:"L|"+norm(f.full),
                  line:buildLine(titleFrom(f.name),ou)}); });
   }
 
@@ -424,49 +518,69 @@ function audit(){
 /* ---------- render ---------- */
 function tile(n,l){ return "<div><b>"+n+"</b><em>"+l+"</em></div>"; }
 
-function pasteCell(cols,line,url){
+function hideBtn(key,label,where){
+  return '<button class="hidebtn" data-key="'+esc(key)+
+         '" data-label="'+esc(label||"")+'" data-where="'+esc(where||"")+'">Hide</button>';
+}
+
+function pasteCell(cols,line,url,key,label,where){
+  var hb=key?hideBtn(key,label,where):"";
   if(!line) return '<tr><td colspan="'+cols+'"><div class="paste"><div class="codes">'+
     '<code class="none">No replacement found — remove this line or locate the file by hand.</code>'+
-    "</div></div></td></tr>";
+    '</div><div class="btns">'+hb+"</div></div></td></tr>";
   return '<tr><td colspan="'+cols+'"><div class="paste"><div class="codes">'+
     '<code class="url">'+esc(url)+"</code><code>"+esc(line)+"</code></div>"+
     '<div class="btns">'+
       '<a class="tbtn" href="'+esc(url)+'" target="_blank" rel="noopener">Test</a>'+
       '<button class="cp" data-part="url">Copy URL</button>'+
       '<button class="cp" data-part="line">Copy line</button>'+
+      hb+
     "</div></div></td></tr>";
 }
 
 function renderAll(){
-  var c={found:0,broken:0,moved:0,other:0};
+  var c={found:0,broken:0,moved:0,other:0}, hid=0;
   lastRows.forEach(function(r){
+    if(r.bucket!=="ok"&&igHidden(r.key)){ hid++; return; }
     if(r.verdict==="found") c.found++;
     else if(r.verdict==="missing"||r.verdict==="bad character") c.broken++;
     else if(r.verdict==="moved") c.moved++;
     else c.other++; });
+  var orphShownTotal=lastOrphans.filter(function(o){ return !igHidden(o.key); }).length;
+  hid+=lastOrphans.length-orphShownTotal;
 
   document.getElementById("tally").innerHTML=
     tile(c.found,"working")+tile(c.broken,"broken")+tile(c.moved,"moved")+
-    tile(c.other,"not checked")+tile(lastOrphans.length,"files not linked");
+    tile(c.other,"not checked")+tile(orphShownTotal,"files not linked")+
+    tile(hid,"hidden");
 
   // problems
-  var probs=lastRows.filter(function(r){ return r.bucket==="problem"; });
+  var probs=lastRows.filter(function(r){
+    return r.bucket==="problem" && !igHidden(r.key); });
   document.getElementById("problemRows").innerHTML=probs.map(function(r){
     var note=esc(r.note||""); if(r.suggest) note+="<b>"+esc(r.suggest)+"</b>";
     return '<tr class="info"><td class="cat">'+esc(r.category)+"</td><td>"+esc(r.text)+
       '</td><td class="verdict '+r.cls+'">'+esc(r.verdict)+'</td><td class="note">'+note+
-      "</td></tr>"+pasteCell(4,r.fix,r.fixUrl); }).join("");
+      "</td></tr>"+pasteCell(4,r.fix,r.fixUrl,r.key,r.text,currentPage.label+" \u2014 "+r.verdict); }).join("");
   document.getElementById("noProblems").classList.toggle("hidden",probs.length>0);
+  document.getElementById("tabProblems").textContent="Problems ("+probs.length+")";
 
   // not checked
-  var man=lastRows.filter(function(r){ return r.bucket==="manual"; });
+  var man=lastRows.filter(function(r){
+    return r.bucket==="manual" && !igHidden(r.key); });
   document.getElementById("manualRows").innerHTML=man.map(function(r){
     return '<tr><td class="cat">'+esc(r.category)+"</td><td>"+esc(r.text)+
-      '</td><td class="note">'+esc(r.note)+'</td><td class="mono">'+esc(r.href)+"</td></tr>"; }).join("");
+      '</td><td class="note">'+esc(r.note)+'</td><td class="mono">'+esc(r.href)+
+      "</td></tr>"+
+      '<tr><td colspan="4"><div class="paste"><div class="codes"></div>'+
+      '<div class="btns">'+hideBtn(r.key,r.text,currentPage.label+" \u2014 not checked")+
+      "</div></div></td></tr>"; }).join("");
   document.getElementById("noManual").classList.toggle("hidden",man.length>0);
+  document.getElementById("tabManual").textContent="Not checked ("+man.length+")";
 
-  // everything
-  document.getElementById("allRows").innerHTML=lastRows.map(function(r){
+  // everything (hidden rows left out; the Hidden tab lists them)
+  document.getElementById("allRows").innerHTML=lastRows.filter(function(r){
+      return r.bucket==="ok"||!igHidden(r.key); }).map(function(r){
     var note=esc(r.note||""); if(r.suggest) note+="<b>"+esc(r.suggest)+"</b>";
     return '<tr><td class="cat">'+esc(r.category)+"</td><td>"+esc(r.text)+
       '</td><td class="mono">'+esc(r.file||"\u2014")+'</td><td class="verdict '+r.cls+'">'+
@@ -474,7 +588,36 @@ function renderAll(){
 
   document.getElementById("results").classList.remove("hidden");
   renderOrphans();
-  wireCopyButtons();
+  renderHidden();
+  wireRowButtons();
+}
+
+function renderHidden(){
+  var eff=igEffective(), keys=[],k;
+  for(k in eff) keys.push(k);
+  keys.sort();
+
+  document.getElementById("hiddenRows").innerHTML=keys.map(function(k){
+    var meta=IG_LABEL[k]||{}, src=IG_LOCAL[k]?"this browser":"repo file";
+    var path=k.replace(/^L\|/,"").replace(/^P\|[^|]*\|/,"");
+    return '<tr><td class="mono">'+esc(meta.n||path.split("/").pop()||path)+
+      '</td><td class="mono cat">'+esc(meta.w||path)+
+      '</td><td class="cat">'+src+
+      '</td><td><button class="unhide" data-key="'+esc(k)+'">Unhide</button></td></tr>';
+  }).join("");
+
+  document.getElementById("noHidden").classList.toggle("hidden",keys.length>0);
+  document.getElementById("tabHidden").textContent="Hidden ("+keys.length+")";
+
+  var localN=igCount(IG_LOCAL), bar=document.getElementById("ignoreBar");
+  if(keys.length||localN){
+    document.getElementById("ignoreText").innerHTML=
+      "<b>"+keys.length+" hidden</b> — "+localN+" in this browser only, "+
+      (keys.length-localN)+" from <code>audit-ignore.json</code> in your repo. "+
+      "Hides live in this browser until you put the file in the repo; once it is there "+
+      "they apply on every computer you open this from.";
+    bar.classList.remove("hidden");
+  } else { bar.classList.add("hidden"); }
 }
 
 var JUNK=/(historic|draft|archive|superseded|obsolete|\bold\b)/i;
@@ -485,21 +628,23 @@ function renderOrphans(){
   var shown=0, html="";
 
   lastOrphans.forEach(function(o){
+    if(igHidden(o.key)) return;
     var hay=o.folder+"/"+o.name;
     var hide=(hideJunk&&JUNK.test(hay))||(extra&&hay.toLowerCase().indexOf(extra)>=0);
     if(hide) return;
     shown++;
     html+='<tr class="info"><td class="mono">'+esc(o.name)+
-          '</td><td class="mono cat">'+esc(o.folder)+"</td></tr>"+pasteCell(2,o.line,o.url);
+          '</td><td class="mono cat">'+esc(o.folder)+"</td></tr>"+
+          pasteCell(2,o.line,o.url,o.key,o.name,o.folder);
   });
 
   document.getElementById("orphanRows").innerHTML=html;
   document.getElementById("noOrphans").classList.toggle("hidden",shown>0);
   document.getElementById("tabOrphans").textContent="Not on your page ("+shown+")";
-  wireCopyButtons();
+  wireRowButtons();
 }
 
-function wireCopyButtons(){
+function wireRowButtons(){
   document.querySelectorAll("button.cp").forEach(function(b){
     if(b.dataset.wired) return; b.dataset.wired="1";
     b.onclick=function(){
@@ -512,6 +657,17 @@ function wireCopyButtons(){
       },function(){ var w=b.textContent; b.textContent="Blocked";
         setTimeout(function(){ b.textContent=w; },1800); });
     }; });
+
+  document.querySelectorAll("button.hidebtn").forEach(function(b){
+    if(b.dataset.wired) return; b.dataset.wired="1";
+    b.onclick=function(){
+      igAdd(b.getAttribute("data-key"),
+            b.getAttribute("data-label"),
+            b.getAttribute("data-where")); }; });
+
+  document.querySelectorAll("button.unhide").forEach(function(b){
+    if(b.dataset.wired) return; b.dataset.wired="1";
+    b.onclick=function(){ igRemove(b.getAttribute("data-key")); }; });
 }
 
 function showIqy(){
@@ -568,10 +724,16 @@ document.getElementById("pageUrl").addEventListener("keydown",function(e){
   if(e.key==="Enter") document.getElementById("btnFetch").click(); });
 
 function renderQuickLinks(){
-  var html='<a href="'+esc(currentPage.url)+'" target="_blank" rel="noopener">'+
-           esc(currentPage.label)+"</a>";
-  currentPage.libs.forEach(function(l){
-    html+='<a href="'+esc(l.url)+'" target="_blank" rel="noopener">'+esc(l.label)+"</a>"; });
+  var html="", seen={};
+  // every page, current one marked
+  PAGES.forEach(function(p){
+    html+='<a class="ql-page'+(p.id===currentPage.id?" on":"")+'" href="'+esc(p.url)+
+          '" target="_blank" rel="noopener">'+esc(p.label)+"</a>"; });
+  // every library from every page, de-duplicated
+  PAGES.forEach(function(p){
+    p.libs.forEach(function(l){
+      if(seen[l.url]) return; seen[l.url]=1;
+      html+='<a href="'+esc(l.url)+'" target="_blank" rel="noopener">'+esc(l.label)+"</a>"; }); });
   html+='<a href="https://github.com/sh-rx/sh-rx.github.io" target="_blank" rel="noopener">Repo</a>';
   document.getElementById("quickLinks").innerHTML=html;
 }
@@ -637,7 +799,8 @@ wireDrop("dropList","fileList",function(files){
 
 /* ---------- tabs ---------- */
 var TABS=[["tabProblems","viewProblems"],["tabOrphans","viewOrphans"],
-          ["tabManual","viewManual"],["tabAll","viewAll"]];
+          ["tabManual","viewManual"],["tabAll","viewAll"],
+          ["tabHidden","viewHidden"]];
 TABS.forEach(function(t){
   document.getElementById(t[0]).onclick=function(){
     TABS.forEach(function(x){
@@ -662,6 +825,42 @@ function bulkCopy(btn,lines,label){
 document.getElementById("pCopy").onclick=function(){
   bulkCopy(this,lastRows.filter(function(r){ return r.bucket==="problem"&&r.fix; })
     .map(function(r){ return r.fix; }),"Copy all replacement lines"); };
+
+function igJson(){
+  var eff=igEffective(), list=[], labels={}, k;
+  for(k in eff){ list.push(k); if(IG_LABEL[k]) labels[k]=IG_LABEL[k]; }
+  list.sort();
+  return JSON.stringify({version:1,updated:new Date().toISOString().slice(0,10),
+                         ignore:list,labels:labels},null,2);
+}
+
+document.getElementById("igSave").onclick=function(){
+  var blob=new Blob([igJson()],{type:"application/json"});
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="audit-ignore.json";
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1000);
+  var b=this; b.textContent="Downloaded — commit it to the repo";
+  setTimeout(function(){ b.textContent="Download audit-ignore.json"; },3000);
+};
+
+document.getElementById("igCopy").onclick=function(){
+  var b=this;
+  navigator.clipboard.writeText(igJson()).then(function(){
+    b.textContent="Copied"; setTimeout(function(){ b.textContent="Copy JSON"; },1800);
+  },function(){ b.textContent="Copy blocked";
+    setTimeout(function(){ b.textContent="Copy JSON"; },2200); });
+};
+
+document.getElementById("igClearLocal").onclick=function(){
+  var n=igCount(IG_LOCAL)+igCount(IG_UNDO);
+  if(!n){ var b0=this; b0.textContent="Nothing local to clear";
+    setTimeout(function(){ b0.textContent="Clear this browser's hides"; },1800); return; }
+  if(!confirm("Forget "+n+" hide(s) stored in this browser?\n\n"+
+              "Anything already in audit-ignore.json in the repo stays hidden.")) return;
+  IG_LOCAL={}; IG_UNDO={}; igSaveLocal(); audit();
+};
 
 document.getElementById("oCopy").onclick=function(){
   var lines=[];
