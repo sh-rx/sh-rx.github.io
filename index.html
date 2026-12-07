@@ -103,10 +103,12 @@
         /* Tabs Styling */
         .tabs {
             display: flex;
-            flex-wrap: wrap;
-            gap: 4px;
+            flex-wrap: nowrap;
+            justify-content: space-between;
+            gap: 2px;
             margin-bottom: 20px;
             border-bottom: 2px solid #edf2f7;
+            overflow-x: auto;
         }
 
         .tab-btn {
@@ -116,7 +118,8 @@
             font-weight: 600;
             color: #a0aec0;
             cursor: pointer;
-            padding: 8px 6px;
+            padding: 8px 4px;
+            white-space: nowrap;
             transition: all 0.2s ease;
         }
 
@@ -256,17 +259,17 @@
         </div>
 
         <div class="tabs">
-            <button class="tab-btn" data-target="all">All Documents</button>
+            <button class="tab-btn" data-target="all">All</button>
             <button class="tab-btn" data-target="Links">Links</button>
-            <button class="tab-btn" data-target="Antimicrobial Dosing Protocols">Antibiotic Dosing</button>
+            <button class="tab-btn" data-target="Antimicrobial Dosing Protocols">Abx Dosing</button>
             <button class="tab-btn" data-target="Protocols">Protocols</button>
             <button class="tab-btn" data-target="Antimicrobial Stewardship Guidelines and Resources">Stewardship</button>
             <button class="tab-btn" data-target="Guidelines">Guidelines</button>
-			<button class="tab-btn" data-target="Hazardous Drug AORs">HD AORs</button>
+            <button class="tab-btn" data-target="Hazardous Drug AORs">HD AORs</button>
             <button class="tab-btn" data-target="Resources">Resources</button>
-            <button class="tab-btn" data-target="Nurse Resources">Nurse Resources</button>
-            <button class="tab-btn" data-target="Standard Work">Standard Work</button>
-            <button class="tab-btn" data-target="favs">Favorites <span class="fav-count" id="favCount">0</span></button>
+            <button class="tab-btn" data-target="Nurse Resources">Nursing</button>
+            <button class="tab-btn" data-target="Standard Work">Std Work</button>
+            <button class="tab-btn" data-target="favs">★ Favorites <span class="fav-count" id="favCount">0</span></button>
         </div>
 
         <div class="search-container">
